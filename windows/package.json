@@ -1,0 +1,50 @@
+{
+  "name": "stickybar",
+  "productName": "StickyBar",
+  "version": "1.0.0",
+  "description": "Sticky notes that live in your system tray",
+  "author": "Gopinath",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "icons": "swift scripts/make-icons.swift",
+    "dist": "electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "com.gopinath.stickybar",
+    "productName": "StickyBar",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**",
+      "assets/**"
+    ],
+    "afterPack": "scripts/after-pack.js",
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false,
+      "artifactName": "StickyBar-${version}-Windows-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "artifactName": "StickyBar-Setup-${version}-Windows-${arch}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.3.1",
+    "electron-builder": "^26.18.0",
+    "resedit": "^3.1.0"
+  }
+}
