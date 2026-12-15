@@ -1,7 +1,8 @@
 import AppKit
 import SwiftData
+import UserNotifications
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let appState = AppState()
     private var container: ModelContainer!
     private var statusBar: StatusBarController!
@@ -22,11 +23,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HotKeyManager.shared.onPress = { [weak self] in self?.statusBar.toggle() }
         HotKeyManager.shared.register(GlobalShortcut.current)
 
+        UNUserNotificationCenter.current().delegate = self
         LaunchAtLogin.applyStoredPreference()
         installKeyMonitor()
 
         if UserDefaults.standard.bool(forKey: "openOnLaunch") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.statusBar.show() }
+        }
+    }
+
+    // MARK: - Reminders
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
+    }
+
+    /// Clicking a reminder opens the panel on that note.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let raw = response.notification.request.content.userInfo["noteID"] as? String, let id = UUID(uuidString: raw) else { return }
+        await MainActor.run {
+            statusBar.show()
+            appState.openNote(id: id)
         }
     }
 

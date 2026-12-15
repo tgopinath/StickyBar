@@ -8,7 +8,15 @@ struct NotesHomeView: View {
     @FocusState private var searchFocused: Bool
 
     private var scoped: [Note] { allNotes.filter { $0.isArchived == app.showArchived } }
-    private var visible: [Note] { scoped.filter { $0.matches(app.searchText) } }
+    private var visible: [Note] {
+        scoped.filter { note in
+            note.matches(app.searchText)
+                && (app.labelFilter.map { f in note.labels.contains { $0.caseInsensitiveCompare(f) == .orderedSame } } ?? true)
+        }
+    }
+    private var labels: [String] {
+        Array(Set(allNotes.flatMap(\.labels))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
     private var pinned: [Note] { app.showArchived ? [] : visible.filter(\.isPinned) }
     private var others: [Note] { app.showArchived ? visible : visible.filter { !$0.isPinned } }
 
@@ -28,6 +36,12 @@ struct NotesHomeView: View {
             )
             .padding(.horizontal, app.isExpanded ? 24 : 12)
             .padding(.bottom, 6)
+
+            if !labels.isEmpty {
+                LabelFilter(labels: labels)
+                    .padding(.horizontal, app.isExpanded ? 24 : 12)
+                    .padding(.bottom, 6)
+            }
 
             if visible.isEmpty {
                 EmptyStateView(isSearching: !app.searchText.trimmingCharacters(in: .whitespaces).isEmpty,
@@ -191,6 +205,39 @@ private struct ScopeTabs: View {
                 }
             }
             .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// "All" plus one chip per label; click a chip to show only those notes.
+private struct LabelFilter: View {
+    @Environment(AppState.self) private var app
+    let labels: [String]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                chip("All", selected: app.labelFilter == nil) { app.labelFilter = nil }
+                ForEach(labels, id: \.self) { label in
+                    chip("#" + label, selected: app.labelFilter?.caseInsensitiveCompare(label) == .orderedSame) {
+                        app.labelFilter = app.labelFilter == label ? nil : label
+                    }
+                }
+            }
+        }
+        .onChange(of: labels) { if let f = app.labelFilter, !labels.contains(f) { app.labelFilter = nil } }
+    }
+
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: { withAnimation(.snappy(duration: 0.2), action) }) {
+            Text(title)
+                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                .noteInk(selected ? .primary : .secondary)
+                .padding(.horizontal, 9)
+                .frame(height: 22)
+                .background(Capsule().fill(Color.primary.opacity(selected ? 0.1 : 0.04)))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }

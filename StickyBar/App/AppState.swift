@@ -1,3 +1,4 @@
+import AppKit
 import SwiftData
 import SwiftUI
 
@@ -28,6 +29,12 @@ final class AppState {
     var showArchived = false
     var searchText = ""
     var toast: Toast?
+    /// Show only notes with this label. nil = all.
+    var labelFilter: String?
+    /// Opens the date picker in the editor for this note.
+    var pickReminderFor: UUID?
+    /// Locked notes opened with Touch ID since the panel last opened.
+    var unlocked: Set<UUID> = []
 
     /// Bumped to ask the list to focus its search field.
     var searchFocusToken = 0
@@ -59,9 +66,18 @@ final class AppState {
     }
 
     func open(_ note: Note) {
+        if note.isLocked && !unlocked.contains(note.id) {
+            Unlock.ask("open a locked note") { [weak self] in
+                self?.unlocked.insert(note.id)
+                self?.open(note)
+            }
+            return
+        }
         focusTitleOnOpen = false
         withAnimation(transition) { route = .editor(note) }
     }
+
+    func isHidden(_ note: Note) -> Bool { note.isLocked && !unlocked.contains(note.id) }
 
     func showList() {
         discardEditingNoteIfBlank()
@@ -97,6 +113,7 @@ final class AppState {
     }
 
     func popoverDidClose() {
+        unlocked.removeAll()
         if case .editor(let note) = route, note.isBlank {
             discardEditingNoteIfBlank()
             route = .list
@@ -152,6 +169,7 @@ final class AppState {
         if case .editor(let editing) = route, editing === note {
             withAnimation(transition) { route = .list }
         }
+        Reminders.cancel(note)
         withAnimation(transition) { context.delete(note) }
         save()
         show(Toast(message: "Note deleted") { [weak self] in
@@ -163,7 +181,7 @@ final class AppState {
 
     func deleteArchived(_ notes: [Note]) {
         guard let context else { return }
-        for note in notes where note.isArchived { context.delete(note) }
+        for note in notes where note.isArchived { Reminders.cancel(note); context.delete(note) }
         save()
         show(Toast(message: "Archived notes deleted"))
     }
@@ -207,6 +225,116 @@ final class AppState {
         save()
     }
 
+    // MARK: - Reminders, labels, lock, fonts, pictures
+
+    func setReminder(_ date: Date?, for note: Note) {
+        note.remindAt = date
+        note.touch()
+        save()
+        if let date {
+            Reminders.schedule(note)
+            show(Toast(message: "Reminder set for \(date.formatted(date: .abbreviated, time: .shortened))"))
+        } else {
+            Reminders.cancel(note)
+        }
+    }
+
+    /// Opens the note a reminder was for.
+    func openNote(id: UUID) {
+        guard let context else { return }
+        let found = try? context.fetch(FetchDescriptor<Note>(predicate: #Predicate { $0.id == id })).first
+        if let found { open(found) }
+    }
+
+    var allLabels: [String] {
+        guard let context, let notes = try? context.fetch(FetchDescriptor<Note>()) else { return [] }
+        return Array(Set(notes.flatMap(\.labels))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    func toggleLabel(_ label: String, on note: Note) {
+        if note.labels.contains(where: { $0.caseInsensitiveCompare(label) == .orderedSame }) {
+            note.labels.removeAll { $0.caseInsensitiveCompare(label) == .orderedSame }
+        } else {
+            note.labels.append(label)
+        }
+        note.touch()
+        save()
+    }
+
+    func askNewLabel(for note: Note) {
+        guard let name = TextPrompt.ask(title: "New label", message: "Labels group notes, for example Work or Home.",
+                                        placeholder: "Label name") else { return }
+        toggleLabel(name, on: note)
+    }
+
+    func toggleLock(_ note: Note) {
+        if note.isLocked {
+            Unlock.ask("remove the lock from this note") { [weak self] in
+                note.isLocked = false
+                self?.save()
+            }
+        } else {
+            note.isLocked = true
+            unlocked.remove(note.id)
+            if case .editor(let editing) = route, editing === note { withAnimation(transition) { route = .list } }
+            save()
+            show(Toast(message: "Note locked"))
+        }
+    }
+
+    func setFont(_ font: NoteFontStyle, for note: Note) {
+        withAnimation(.easeInOut(duration: 0.2)) { note.fontStyle = font }
+        save()
+    }
+
+    func addImages(_ datas: [Data], to note: Note) {
+        let prepared = datas.compactMap(ImageTools.prepared)
+        guard !prepared.isEmpty else { return }
+        withAnimation(.easeInOut(duration: 0.2)) { note.images += prepared }
+        note.touch()
+        save()
+    }
+
+    func removeImage(at index: Int, from note: Note) {
+        var images = note.images
+        guard images.indices.contains(index) else { return }
+        images.remove(at: index)
+        withAnimation(.easeInOut(duration: 0.2)) { note.images = images }
+        note.touch()
+        save()
+    }
+
+    func chooseImages(for note: Note) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK else { return }
+        addImages(panel.urls.compactMap { try? Data(contentsOf: $0) }, to: note)
+    }
+
+    // MARK: - Backup
+
+    func exportBackup(markdown: Bool) {
+        guard let context, let notes = try? context.fetch(FetchDescriptor<Note>(sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)])) else { return }
+        do {
+            if try Backup.export(notes, markdown: markdown) { show(Toast(message: markdown ? "Notes exported" : "Backup saved")) }
+        } catch {
+            show(Toast(message: "Couldn't save: \(error.localizedDescription)"))
+        }
+    }
+
+    func importBackup() {
+        guard let context else { return }
+        do {
+            let added = try Backup.importNotes(into: context)
+            save()
+            if let added { show(Toast(message: added == 0 ? "Nothing new in that backup" : "Restored \(added) note\(added == 1 ? "" : "s")")) }
+        } catch {
+            show(Toast(message: "That file isn't a StickyBar backup"))
+        }
+    }
+
     // MARK: - Helpers
 
     func show(_ toast: Toast) {
@@ -231,6 +359,10 @@ private struct NoteSnapshot {
     let items: [ChecklistItem]
     let isPinned, isArchived: Bool
     let createdAt, modifiedAt: Date
+    let labelsRaw, fontRaw: String
+    let isLocked: Bool
+    let remindAt: Date?
+    let imagesData: Data
 
     init(_ note: Note) {
         title = note.title
@@ -242,6 +374,11 @@ private struct NoteSnapshot {
         isArchived = note.isArchived
         createdAt = note.createdAt
         modifiedAt = note.modifiedAt
+        labelsRaw = note.labelsRaw
+        fontRaw = note.fontRaw
+        isLocked = note.isLocked
+        remindAt = note.remindAt
+        imagesData = note.imagesData
     }
 
     func restore() -> Note {
@@ -249,6 +386,12 @@ private struct NoteSnapshot {
         note.isArchived = isArchived
         note.createdAt = createdAt
         note.modifiedAt = modifiedAt
+        note.labelsRaw = labelsRaw
+        note.fontRaw = fontRaw
+        note.isLocked = isLocked
+        note.remindAt = remindAt
+        note.imagesData = imagesData
+        if let remindAt, remindAt > .now { Reminders.schedule(note) }
         return note
     }
 }

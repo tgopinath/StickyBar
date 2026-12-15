@@ -19,6 +19,18 @@ The Windows app is an Electron tray app with the same design; its source is in [
 - **Light and dark mode.** Each note colour has its own light and dark paper tone.
 - **Opens at login.** Uses `SMAppService.mainApp` and is on by default. You can turn it off in Settings.
 
+## Notes 1.1 (macOS)
+
+- **Reminders.** Remind Me in a note's menu (in 1 hour, this evening, tomorrow morning, next Monday or a date you pick), or the bell in the editor's footer. Clicking the notification opens the note.
+- **Labels.** Labels in a note's menu adds or creates a label. The chips under Notes/Archived show one label at a time; search finds `#label` too.
+- **Lock.** Lock Note hides the content behind Touch ID or your Mac password. Locked notes can be found by title only, show "Locked note" in reminders and are left out of Markdown export.
+- **Pictures.** Add Picture… or drag images onto an open note. They are scaled to 1600 px and stored with the note; click one to open it in Preview.
+- **Fonts.** Standard, Rounded, Serif, Handwritten, Marker or Typewriter for each note.
+- **Share.** Share… sends a note's text through Messages, Mail, AirDrop or any share service.
+- **Backup.** Settings → Backup saves one file with every note, label, reminder and picture, restores it (adds what's missing, keeps the rest) and exports Markdown.
+
+The Windows app has the 1.0 features for now.
+
 ## Keyboard
 
 | Shortcut | Action |

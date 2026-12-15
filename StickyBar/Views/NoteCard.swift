@@ -37,6 +37,7 @@ struct NoteCard: View {
         .onHover { isHovering = $0 }
         .animation(.easeOut(duration: 0.16), value: isHovering)
         .contextMenu { NoteMenuItems(note: note) }
+        .environment(\.noteFontStyle, note.fontStyle)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(note.trimmedTitle.isEmpty ? "Untitled note" : note.title)
@@ -100,6 +101,40 @@ struct NoteCard: View {
 
     @ViewBuilder
     private var preview: some View {
+        if app.isHidden(note) {
+            Label("Locked", systemImage: "lock.fill")
+                .noteFont(12)
+                .noteInk(.secondary)
+        } else {
+            if let first = note.images.first, let image = NSImage(data: first) {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(maxWidth: .infinity, maxHeight: 90)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(alignment: .bottomTrailing) {
+                        if note.images.count > 1 {
+                            Text("+\(note.images.count - 1)")
+                                .font(.system(size: 10, weight: .semibold))
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .padding(5)
+                        }
+                    }
+                    .accessibilityLabel("Picture")
+            }
+            contentPreview
+        }
+        if !note.labels.isEmpty {
+            Text(note.labels.map { "#" + $0 }.joined(separator: "  "))
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(note.color.swatch)
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var contentPreview: some View {
         switch note.kind {
         case .text:
             if !note.trimmedBody.isEmpty {
@@ -143,6 +178,14 @@ struct NoteCard: View {
             }
             .noteFont(10.5)
             .noteInk(.secondary)
+
+            if let remind = note.remindAt, remind > .now {
+                Label(remind.formatted(.relative(presentation: .named)), systemImage: "bell.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .noteInk(.secondary)
+                    .help("Reminder: \(remind.formatted(date: .abbreviated, time: .shortened))")
+            }
 
             Spacer()
 

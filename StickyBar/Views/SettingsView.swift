@@ -143,6 +143,22 @@ struct SettingsView: View {
 
                 Section {
                     HStack {
+                        Button("Back Up Notes…") { app.exportBackup(markdown: false) }
+                        Button("Restore…") { app.importBackup() }
+                        Spacer()
+                        Button("Export as Markdown…") { app.exportBackup(markdown: true) }
+                    }
+                    .disabled(false)
+                } header: {
+                    Text("Backup")
+                } footer: {
+                    Text("A backup is one file with every note, label, reminder and picture. Restoring adds notes that aren't here yet and keeps the rest. Locked notes are left out of Markdown.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section {
+                    HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("StickyBar \(Self.version)")
                             Text(Self.buildDescription)

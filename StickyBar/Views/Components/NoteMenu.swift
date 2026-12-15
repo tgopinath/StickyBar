@@ -13,6 +13,51 @@ struct NoteMenuItems: View {
         }
         Button("Duplicate", systemImage: "plus.square.on.square") { app.duplicate(note) }
 
+        Menu("Remind Me", systemImage: "bell") {
+            ForEach(Reminders.presets(), id: \.0) { title, date in
+                Button(title) { app.setReminder(date, for: note) }
+            }
+            Button("Pick a Date…") { app.open(note); app.pickReminderFor = note.id }
+            if note.remindAt != nil {
+                Divider()
+                Button("Remove Reminder") { app.setReminder(nil, for: note) }
+            }
+        }
+
+        Menu("Labels", systemImage: "tag") {
+            ForEach(app.allLabels, id: \.self) { label in
+                Button {
+                    app.toggleLabel(label, on: note)
+                } label: {
+                    if note.labels.contains(where: { $0.caseInsensitiveCompare(label) == .orderedSame }) {
+                        Label(label, systemImage: "checkmark")
+                    } else {
+                        Text(label)
+                    }
+                }
+            }
+            if !app.allLabels.isEmpty { Divider() }
+            Button("New Label…") { app.askNewLabel(for: note) }
+        }
+
+        Menu("Font", systemImage: "textformat") {
+            ForEach(NoteFontStyle.allCases) { font in
+                Button {
+                    app.setFont(font, for: note)
+                } label: {
+                    if note.fontStyle == font { Label(font.name, systemImage: "checkmark") } else { Text(font.name) }
+                }
+            }
+        }
+
+        if !app.isHidden(note) {
+            Button("Add Picture…", systemImage: "photo") { app.chooseImages(for: note) }
+            ShareLink(item: note.plainText) { Label("Share…", systemImage: "square.and.arrow.up") }
+        }
+        Button(note.isLocked ? "Remove Lock" : "Lock Note", systemImage: note.isLocked ? "lock.open" : "lock") {
+            app.toggleLock(note)
+        }
+
         Menu("Colour") {
             ForEach(NoteColor.allCases) { color in
                 Button {

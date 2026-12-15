@@ -229,11 +229,12 @@ enum TextScale {
 /// System font whose size follows the Text size setting, updating live.
 private struct NoteFont: ViewModifier {
     @AppStorage(TextScale.key) private var scale = TextScale.default
+    @Environment(\.noteFontStyle) private var style
     let size: CGFloat
     let weight: Font.Weight
 
     func body(content: Content) -> some View {
-        content.font(.system(size: size * scale, weight: weight))
+        content.font(style.font(size: size * scale, weight: weight))
     }
 }
 
