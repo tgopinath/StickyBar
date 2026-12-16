@@ -2,15 +2,29 @@
 # Builds a Release StickyBar.app into ./build, plus a zip for sharing.
 #   ./scripts/build-app.sh            build only
 #   ./scripts/build-app.sh --install  build, then copy to /Applications and launch
+# Signs with your "Apple Development" identity when the keychain has one (a free Apple ID is enough,
+# no provisioning profile): that turns on the desktop widget, which shares data through a team-prefixed
+# App Group. Otherwise it builds ad-hoc, without the widget. SIGN_ID=- forces ad-hoc.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+if [[ -z "${SIGN_ID:-}" ]]; then
+  SIGN_ID=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: .*\)"/\1/p' | head -1)
+  SIGN_ID="${SIGN_ID:--}"
+fi
+TEAM=""
+if [[ "$SIGN_ID" != "-" ]]; then
+  TEAM=$(security find-certificate -c "$SIGN_ID" -p | openssl x509 -noout -subject | sed -n 's/.*OU *= *\([A-Z0-9]\{10\}\).*/\1/p')
+fi
+echo "Signing with: $SIGN_ID ${TEAM:+(team $TEAM)}"
 
 xcodebuild \
   -project StickyBar.xcodeproj \
   -scheme StickyBar \
   -configuration Release \
   -derivedDataPath build/DerivedData \
-  CODE_SIGN_IDENTITY="-" \
+  CODE_SIGN_IDENTITY="$SIGN_ID" \
+  DEVELOPMENT_TEAM="$TEAM" \
   CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M)" \
   build | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" || true
 
@@ -26,7 +40,7 @@ rm -rf build/dmg build/StickyBar.dmg
 mkdir -p build/dmg
 cp -R build/StickyBar.app build/dmg/
 ln -s /Applications build/dmg/Applications
-hdiutil create -volname StickyBar -srcfolder build/dmg -ov -format UDZO build/StickyBar.dmg >/dev/null
+for i in 1 2 3; do hdiutil create -volname StickyBar -srcfolder build/dmg -ov -format UDZO build/StickyBar.dmg >/dev/null && break; sleep 2; done
 rm -rf build/dmg
 
 echo "Built: $(pwd)/build/StickyBar.app"

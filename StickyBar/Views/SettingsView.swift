@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var loginError: String?
     @State private var shortcutTaken = false
     @State private var confirmDeleteArchived = false
+    @AppStorage(SyncIdentity.nameKey) private var syncName = ""
     /// Never inserted into the store; only drives the live preview.
     @State private var previewNote = Note(
         title: "Groceries",
@@ -141,6 +142,21 @@ struct SettingsView: View {
                         .disabled(archived.isEmpty)
                 }
 
+                SyncSection(sync: app.folderSync, title: "Sync",
+                            footer: "Every note, picture, drawing and voice note stays the same on each Mac that picks the same folder (for example in iCloud Drive or Dropbox). Each Mac writes its own file there, so nothing is overwritten; a note changed on two Macs at once is kept in both versions.")
+
+                Section {
+                    SyncRow(sync: app.sharedSync)
+                    TextField("Your name", text: $syncName, prompt: Text(Host.current().localizedName ?? "Your name"))
+                    Button("Import Note File…") { app.importNoteFiles() }
+                } header: {
+                    Text("Sharing")
+                } footer: {
+                    Text("Notes you mark Shared (note menu → Share) sync with everyone who uses the same shared folder, and show who changed them last. To send a single note, use Share → Export Note File and the other person imports it here.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section {
                     HStack {
                         Button("Back Up Notes…") { app.exportBackup(markdown: false) }
@@ -152,7 +168,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Backup")
                 } footer: {
-                    Text("A backup is one file with every note, label, reminder and picture. Restoring adds notes that aren't here yet and keeps the rest. Locked notes are left out of Markdown.")
+                    Text("A backup is one file with every note, label, reminder, picture, drawing and voice note. Restoring adds notes that aren't here yet and keeps the rest. Locked notes are left out of Markdown.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -165,7 +181,7 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .textSelection(.enabled)
-                            Text("Stored on this Mac only. No account, no network.")
+                            Text("Stored on this Mac and in any folder you choose to sync. No account, no network.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -266,5 +282,59 @@ struct SettingsView: View {
 
     private static var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+    }
+}
+
+/// Folder sync controls: which folder, when it last synced and who else is in it.
+private struct SyncRow: View {
+    let sync: FolderSync
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                if let name = sync.folderName {
+                    Label(name, systemImage: "folder").lineLimit(1)
+                } else {
+                    Text(sync.kind == .allNotes ? "Off" : "No shared folder").foregroundStyle(.secondary)
+                }
+                Spacer()
+                if sync.isOn {
+                    Button("Sync Now") { sync.syncNow() }
+                    Button("Stop") { sync.stop() }
+                } else {
+                    Button("Choose Folder…") { sync.choose() }
+                }
+            }
+            if sync.isOn {
+                TimelineView(.everyMinute) { _ in
+                    Text(status).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let error = sync.lastError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private var status: String {
+        let when = sync.lastSync.map { "Synced \($0.formatted(.relative(presentation: .named)))" } ?? "Not synced yet"
+        let others = sync.peers.isEmpty ? "no one else yet" : sync.peers.joined(separator: ", ")
+        return "\(when) · with \(others)"
+    }
+}
+
+private struct SyncSection: View {
+    let sync: FolderSync
+    let title: String
+    let footer: String
+
+    var body: some View {
+        Section {
+            SyncRow(sync: sync)
+        } header: {
+            Text(title)
+        } footer: {
+            Text(footer).font(.caption).foregroundStyle(.secondary)
+        }
     }
 }

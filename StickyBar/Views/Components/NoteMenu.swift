@@ -52,7 +52,14 @@ struct NoteMenuItems: View {
 
         if !app.isHidden(note) {
             Button("Add Picture…", systemImage: "photo") { app.chooseImages(for: note) }
-            ShareLink(item: note.plainText) { Label("Share…", systemImage: "square.and.arrow.up") }
+            Button("Draw…", systemImage: "scribble") { app.open(note); app.drawFor = note.id }
+            Button("Record Voice Note", systemImage: "mic") { app.open(note); app.recordFor = note.id }
+            Menu("Share", systemImage: "square.and.arrow.up") {
+                ShareLink(item: note.plainText) { Label("Share Text…", systemImage: "text.alignleft") }
+                Button("Export Note File…", systemImage: "doc") { app.exportNoteFile(note) }
+                Button(note.isShared ? "Stop Sharing in Shared Folder" : "Share in Shared Folder…",
+                       systemImage: note.isShared ? "person.2.slash" : "person.2") { app.toggleShared(note) }
+            }
         }
         Button(note.isLocked ? "Remove Lock" : "Lock Note", systemImage: note.isLocked ? "lock.open" : "lock") {
             app.toggleLock(note)

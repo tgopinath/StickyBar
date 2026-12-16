@@ -51,7 +51,11 @@ extension EnvironmentValues {
 
 /// Local notifications for note reminders. The notification's identifier is the note's id.
 enum Reminders {
+    /// Notifications need a real app bundle; the command-line self-test has none.
+    private static var available: Bool { Bundle.main.bundleIdentifier != nil }
+
     static func schedule(_ note: Note) {
+        guard available else { return }
         guard let date = note.remindAt, date > .now else { cancel(note); return }
         let center = UNUserNotificationCenter.current()
         let id = note.id.uuidString
@@ -73,6 +77,7 @@ enum Reminders {
     }
 
     static func cancel(_ note: Note) {
+        guard available else { return }
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [note.id.uuidString])
     }
 
@@ -184,19 +189,9 @@ enum ImageTools {
 
 // MARK: - Backup
 
-/// A backup file: every note with its labels, reminders and pictures.
+/// A backup file: every note with its labels, reminders, pictures, drawings and voice notes.
 struct BackupFile: Codable {
-    struct Item: Codable {
-        var id: UUID
-        var title, body, kind, color: String
-        var items: [ChecklistItem]
-        var isPinned, isArchived, isLocked: Bool
-        var labels: [String]
-        var font: String
-        var remindAt: Date?
-        var createdAt, modifiedAt: Date
-        var images: [Data]
-    }
+    typealias Item = NoteRecord
     var app = "StickyBar"
     var version = 1
     var exported = Date()
@@ -208,11 +203,7 @@ enum Backup {
     private static let decoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
 
     static func file(for notes: [Note]) -> BackupFile {
-        BackupFile(notes: notes.map {
-            .init(id: $0.id, title: $0.title, body: $0.body, kind: $0.kindRaw, color: $0.colorRaw, items: $0.items,
-                  isPinned: $0.isPinned, isArchived: $0.isArchived, isLocked: $0.isLocked, labels: $0.labels,
-                  font: $0.fontRaw, remindAt: $0.remindAt, createdAt: $0.createdAt, modifiedAt: $0.modifiedAt, images: $0.images)
-        })
+        BackupFile(notes: notes.map { $0.record() })
     }
 
     static func data(for notes: [Note]) throws -> Data { try encoder.encode(file(for: notes)) }
@@ -261,17 +252,7 @@ enum Backup {
         let existing = Set(((try? context.fetch(FetchDescriptor<Note>())) ?? []).map(\.id))
         var added = 0
         for item in backup.notes where !existing.contains(item.id) {
-            let note = Note(title: item.title, body: item.body, kind: NoteKind(rawValue: item.kind) ?? .text,
-                            color: NoteColor(rawValue: item.color) ?? .yellow, items: item.items, isPinned: item.isPinned)
-            note.id = item.id
-            note.isArchived = item.isArchived
-            note.isLocked = item.isLocked
-            note.labels = item.labels
-            note.fontRaw = item.font
-            note.remindAt = item.remindAt
-            note.images = item.images
-            note.createdAt = item.createdAt
-            note.modifiedAt = item.modifiedAt
+            let note = Note.make(from: item)
             context.insert(note)
             if let date = item.remindAt, date > .now { Reminders.schedule(note) }
             added += 1

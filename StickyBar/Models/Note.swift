@@ -1,17 +1,6 @@
 import Foundation
 import SwiftData
 
-enum NoteKind: String, Codable, CaseIterable {
-    case text
-    case checklist
-}
-
-struct ChecklistItem: Codable, Identifiable, Hashable {
-    var id = UUID()
-    var text: String
-    var isDone = false
-}
-
 @Model
 final class Note {
     var id: UUID = UUID()
@@ -34,6 +23,12 @@ final class Note {
     var remindAt: Date? = nil
     /// Pictures added to the note, JSON-encoded [Data], kept outside the main store file.
     @Attribute(.externalStorage) var imagesData: Data = Data()
+    /// Voice notes, JSON-encoded [VoiceClip], kept outside the main store file.
+    @Attribute(.externalStorage) var voiceData: Data = Data()
+    /// Shared notes also sync through the shared folder, with everyone who uses it.
+    var isShared: Bool = false
+    /// Who made the last change when it came from someone else through a shared folder. Empty = you.
+    var lastEditor: String = ""
 
     init(
         title: String = "",
@@ -97,6 +92,11 @@ final class Note {
         set { imagesData = newValue.isEmpty ? Data() : ((try? JSONEncoder().encode(newValue)) ?? Data()) }
     }
 
+    var voiceClips: [VoiceClip] {
+        get { voiceData.isEmpty ? [] : ((try? JSONDecoder().decode([VoiceClip].self, from: voiceData)) ?? []) }
+        set { voiceData = newValue.isEmpty ? Data() : ((try? JSONEncoder().encode(newValue)) ?? Data()) }
+    }
+
     /// Plain text of the note, for sharing and Markdown export.
     var plainText: String {
         var lines: [String] = []
@@ -114,7 +114,8 @@ final class Note {
 
     // MARK: - Derived values
 
-    func touch() { modifiedAt = .now }
+    /// Marks a local change: newer than any synced copy, and made by you.
+    func touch() { modifiedAt = .now; lastEditor = "" }
 
     var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
     var trimmedBody: String { body.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -159,6 +160,7 @@ final class Note {
         copy.fontRaw = fontRaw
         copy.isLocked = isLocked
         copy.imagesData = imagesData
+        copy.voiceData = voiceData
         return copy
     }
 }

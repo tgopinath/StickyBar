@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var container: ModelContainer!
     private var statusBar: StatusBarController!
     private var keyMonitor: Any?
+    private var pendingURLs: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // LSUIElement already keeps us out of the Dock; this makes it explicit.
@@ -26,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         LaunchAtLogin.applyStoredPreference()
         installKeyMonitor()
+        appState.startServices()
+        pendingURLs.forEach(handle)
+        pendingURLs = []
 
         if UserDefaults.standard.bool(forKey: "openOnLaunch") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.statusBar.show() }
@@ -44,6 +48,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         await MainActor.run {
             statusBar.show()
             appState.openNote(id: id)
+        }
+    }
+
+    // MARK: - Widget links
+
+    /// stickybar://note/<id> from the desktop widget opens that note; stickybar://new starts one.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard statusBar != nil else { pendingURLs += urls; return }
+        urls.forEach(handle)
+    }
+
+    private func handle(_ url: URL) {
+        switch StickyWidgetShared.command(for: url) {
+        case .note(let id): statusBar.show(); appState.openNote(id: id)
+        case .newNote: statusBar.show(); appState.createNote()
+        case .open: statusBar.show()
+        case nil: break
         }
     }
 

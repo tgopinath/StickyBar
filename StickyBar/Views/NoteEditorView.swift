@@ -10,6 +10,7 @@ struct NoteEditorView: View {
     @State private var reminderDraft = Date().addingTimeInterval(3600)
     @State private var newLabel = ""
     @State private var dropTargeted = false
+    @State private var drawing = false
 
     enum Field: Hashable { case title, body }
 
@@ -50,6 +51,7 @@ struct NoteEditorView: View {
 
                 if !note.labels.isEmpty { labelRow }
                 if !note.images.isEmpty { imageStrip }
+                if !note.voiceClips.isEmpty { voiceStrip }
 
                 switch note.kind {
                 case .text:
@@ -67,6 +69,9 @@ struct NoteEditorView: View {
                 completionBanner
             }
 
+            if app.voice.isRecording && app.voice.recordingNoteID == note.id { recordingBar }
+            if app.voice.permissionDenied { micDeniedBar }
+
             footer
         }
         .padding(.top, app.isExpanded ? 18 : 0)
@@ -83,6 +88,24 @@ struct NoteEditorView: View {
                     .padding(4)
                     .allowsHitTesting(false)
             }
+        }
+        .overlay {
+            if drawing {
+                DrawingCanvas(paper: note.color) { png in
+                    drawing = false
+                    if let png { app.addDrawing(png, to: note) }
+                }
+                .modifier(NotePaper(color: note.color))
+                .transition(.opacity)
+            }
+        }
+        .onAppear { handleRequests() }
+        .onChange(of: app.drawFor) { handleRequests() }
+        .onChange(of: app.recordFor) { handleRequests() }
+        .onDisappear {
+            // Leaving the note while recording keeps what was said.
+            if app.voice.recordingNoteID == note.id, let clip = app.voice.finish() { app.addVoice(clip, to: note) }
+            app.voice.stopPlaying()
         }
         .onAppear { if app.pickReminderFor == note.id { app.pickReminderFor = nil; openPicker() } }
         .onChange(of: app.pickReminderFor) { if app.pickReminderFor == note.id { app.pickReminderFor = nil; openPicker() } }
@@ -112,6 +135,58 @@ struct NoteEditorView: View {
                         .allowsHitTesting(false)
                 }
             }
+    }
+
+    private func handleRequests() {
+        if app.drawFor == note.id { app.drawFor = nil; withAnimation(.easeOut(duration: 0.15)) { drawing = true } }
+        if app.recordFor == note.id { app.recordFor = nil; app.voice.start(for: note.id) }
+    }
+
+    private var voiceStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(note.voiceClips) { clip in
+                    VoiceChip(clip: clip, tint: note.color.swatch, playing: app.voice.playingID == clip.id,
+                              onPlay: { app.voice.togglePlay(clip) }, onRemove: { app.removeVoice(clip, from: note) })
+                }
+            }
+            .padding(.horizontal, 5)
+        }
+    }
+
+    private var recordingBar: some View {
+        HStack(spacing: 10) {
+            Circle().fill(Color.red).frame(width: 9, height: 9)
+            TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                let secs = Int(ctx.date.timeIntervalSince(app.voice.recordingStarted ?? ctx.date))
+                Text(String(format: "Recording %d:%02d", secs / 60, secs % 60))
+                    .noteFont(12, weight: .semibold).noteInk(.primary).monospacedDigit()
+            }
+            Spacer()
+            Button("Cancel") { app.voice.cancel() }.controlSize(.small)
+            Button("Stop") {
+                if let clip = app.voice.finish() { app.addVoice(clip, to: note) }
+            }
+            .controlSize(.small).buttonStyle(.borderedProminent).tint(.red)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .padding(.horizontal, 12).padding(.bottom, 8)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private var micDeniedBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "mic.slash").foregroundStyle(.secondary)
+            Text("StickyBar can't use the microphone. Turn it on in System Settings → Privacy & Security → Microphone.")
+                .font(.caption).noteInk(.secondary)
+            Spacer()
+            Button("Open") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12).padding(.bottom, 8)
     }
 
     private func openPicker() {
@@ -220,11 +295,28 @@ struct NoteEditorView: View {
             HStack {
                 ColorDots(selection: Binding(get: { note.color }, set: { app.setColor($0, for: note) }), dotSize: 12)
                 reminderChip
+                Button { withAnimation(.easeOut(duration: 0.15)) { drawing = true } } label: {
+                    Image(systemName: "scribble").font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.plain).noteInk(.secondary).help("Draw")
+                .padding(.leading, 4)
+                Button { app.voice.isRecording ? () : app.voice.start(for: note.id) } label: {
+                    Image(systemName: "mic").font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.plain).noteInk(.secondary).help("Record a voice note")
+                .disabled(app.voice.isRecording)
+                .padding(.leading, 4)
                 Spacer()
+                if note.isShared {
+                    Image(systemName: "person.2.fill").font(.system(size: 10)).noteInk(.secondary)
+                        .help("Shared through \(app.sharedSync.folderName ?? "the shared folder")")
+                }
                 TimelineView(.everyMinute) { _ in
-                    Text(note.modifiedAt.editedDescription)
+                    Text(note.lastEditor.isEmpty ? note.modifiedAt.editedDescription : "\(note.lastEditor) · \(note.modifiedAt.editedDescription)")
                         .noteFont(11)
                         .noteInk(.secondary)
+                        .lineLimit(1)
+                        .help(note.lastEditor.isEmpty ? "" : "Last changed by \(note.lastEditor)")
                 }
             }
             .padding(.horizontal, 12)
@@ -270,5 +362,38 @@ private struct ImageThumb: View {
               let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9]),
               (try? jpg.write(to: url)) != nil else { return }
         NSWorkspace.shared.open(url)
+    }
+}
+
+/// A voice note in a note: play or stop, its length, and remove on hover.
+private struct VoiceChip: View {
+    let clip: VoiceClip
+    let tint: Color
+    let playing: Bool
+    var onPlay: () -> Void
+    var onRemove: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: onPlay) {
+                Image(systemName: playing ? "stop.fill" : "play.fill").font(.system(size: 10, weight: .bold))
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(tint.opacity(0.25)))
+            }
+            .buttonStyle(.plain)
+            .help(playing ? "Stop" : "Play")
+            Image(systemName: "waveform").font(.system(size: 11)).foregroundStyle(tint)
+            Text(clip.durationText).font(.system(size: 11, weight: .medium)).monospacedDigit()
+            if hovering {
+                Button(action: onRemove) { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
+                    .buttonStyle(.plain).help("Remove voice note")
+            }
+        }
+        .padding(.leading, 4).padding(.trailing, 8).frame(height: 28)
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Voice note, \(clip.durationText)")
     }
 }

@@ -33,6 +33,9 @@ final class AppState {
     var labelFilter: String?
     /// Opens the date picker in the editor for this note.
     var pickReminderFor: UUID?
+    /// Opens the drawing pad, or starts a voice recording, in the editor for this note.
+    var drawFor: UUID?
+    var recordFor: UUID?
     /// Locked notes opened with Touch ID since the panel last opened.
     var unlocked: Set<UUID> = []
 
@@ -45,6 +48,13 @@ final class AppState {
     var isExpanded = false
 
     @ObservationIgnored var context: ModelContext?
+    /// Sync through a folder: every note, for your own Macs.
+    let folderSync = FolderSync(kind: .allNotes)
+    /// Notes marked Shared, through a folder shared with other people.
+    let sharedSync = FolderSync(kind: .shared)
+    @ObservationIgnored let widget = WidgetWriter()
+    /// Voice recording and playback for the editor.
+    let voice = VoiceRecorder()
     @ObservationIgnored var closePopover: () -> Void = {}
     @ObservationIgnored var setExpanded: (Bool) -> Void = { _ in }
 
@@ -131,11 +141,13 @@ final class AppState {
 
     func togglePin(_ note: Note) {
         withAnimation(transition) { note.isPinned.toggle() }
+        note.touch()
         save()
     }
 
     func setColor(_ color: NoteColor, for note: Note) {
         withAnimation(.easeInOut(duration: 0.2)) { note.color = color }
+        note.touch()
         save()
     }
 
@@ -156,9 +168,11 @@ final class AppState {
             note.isArchived = archiving
             if archiving { note.isPinned = false }
         }
+        note.touch()
         save()
         show(Toast(message: archiving ? "Note archived" : "Note restored") { [weak self] in
             withAnimation(self?.transition) { note.isArchived = !archiving }
+            note.touch()
             self?.save()
         })
     }
@@ -170,6 +184,7 @@ final class AppState {
             withAnimation(transition) { route = .list }
         }
         Reminders.cancel(note)
+        SyncTombstones.record(note.id)
         withAnimation(transition) { context.delete(note) }
         save()
         show(Toast(message: "Note deleted") { [weak self] in
@@ -181,7 +196,7 @@ final class AppState {
 
     func deleteArchived(_ notes: [Note]) {
         guard let context else { return }
-        for note in notes where note.isArchived { Reminders.cancel(note); context.delete(note) }
+        for note in notes where note.isArchived { Reminders.cancel(note); SyncTombstones.record(note.id); context.delete(note) }
         save()
         show(Toast(message: "Archived notes deleted"))
     }
@@ -271,10 +286,12 @@ final class AppState {
         if note.isLocked {
             Unlock.ask("remove the lock from this note") { [weak self] in
                 note.isLocked = false
+                note.touch()
                 self?.save()
             }
         } else {
             note.isLocked = true
+            note.touch()
             unlocked.remove(note.id)
             if case .editor(let editing) = route, editing === note { withAnimation(transition) { route = .list } }
             save()
@@ -284,6 +301,7 @@ final class AppState {
 
     func setFont(_ font: NoteFontStyle, for note: Note) {
         withAnimation(.easeInOut(duration: 0.2)) { note.fontStyle = font }
+        note.touch()
         save()
     }
 
@@ -348,6 +366,125 @@ final class AppState {
         } catch {
             NSLog("StickyBar: save failed: \(error)")
         }
+        folderSync.scheduleWrite()
+        sharedSync.scheduleWrite()
+        widget.schedule(context)
+    }
+
+    /// Connects sync and the widget once the store is open.
+    func startServices() {
+        folderSync.app = self
+        sharedSync.app = self
+        folderSync.syncNow()
+        sharedSync.syncNow()
+        if let context { widget.schedule(context) }
+    }
+
+    // MARK: - Sync, sharing, voice and drawing
+
+    /// Saves what a sync brought in. A note open in the editor is left alone until you leave it,
+    /// so typing is never overwritten; its id is returned so the sync tries again later.
+    @discardableResult
+    func applySync(_ result: SyncResult, markShared: Bool) -> Set<UUID> {
+        guard let context, !(result.upserts.isEmpty && result.deletes.isEmpty) else { return [] }
+        let all = (try? context.fetch(FetchDescriptor<Note>())) ?? []
+        var byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var editingID: UUID?
+        if case .editor(let n) = route { editingID = n.id }
+        var skipped = Set<UUID>()
+        withAnimation(transition) {
+            for r in result.upserts {
+                if r.id == editingID { skipped.insert(r.id); continue }
+                if let note = byID[r.id] {
+                    note.apply(r)
+                    if markShared { note.isShared = true }
+                } else {
+                    let note = Note.make(from: r)
+                    if markShared { note.isShared = true }
+                    context.insert(note)
+                    byID[r.id] = note
+                }
+                if let note = byID[r.id] {
+                    if let date = note.remindAt, date > .now { Reminders.schedule(note) } else { Reminders.cancel(note) }
+                }
+            }
+            for id in result.deletes {
+                if id == editingID { skipped.insert(id); continue }
+                if let note = byID[id] { Reminders.cancel(note); context.delete(note) }
+            }
+        }
+        if context.hasChanges { try? context.save() }
+        widget.schedule(context)
+        return skipped
+    }
+
+    func toggleShared(_ note: Note) {
+        if !note.isShared && !sharedSync.isOn {
+            sharedSync.choose()
+            guard sharedSync.isOn else { return }
+        }
+        note.isShared.toggle()
+        note.touch()
+        save()
+        show(Toast(message: note.isShared ? "Shared through \(sharedSync.folderName ?? "the shared folder")" : "No longer shared. Others keep their copy."))
+    }
+
+    /// Saves one note as a .stickynote file to send to someone.
+    func exportNoteFile(_ note: Note) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = NoteFile.suggestedName(for: note)
+        panel.allowedContentTypes = [NoteFile.type]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try NoteFile.data(for: [note]).write(to: url, options: .atomic)
+            show(Toast(message: "Note file saved. Send it by Mail, Messages or AirDrop."))
+        } catch {
+            show(Toast(message: "Couldn't save: \(error.localizedDescription)"))
+        }
+    }
+
+    /// Opens .stickynote files someone sent. A newer version of a note you have replaces it;
+    /// if yours differs and is newer, theirs is kept as a copy.
+    func importNoteFiles() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [NoteFile.type, .json]
+        panel.allowsMultipleSelection = true
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let context else { return }
+        var files: [DeviceFile] = []
+        for url in panel.urls {
+            guard let data = try? Data(contentsOf: url), let file = try? NoteFile.read(data) else {
+                show(Toast(message: "\(url.lastPathComponent) isn't a StickyBar note file")); return
+            }
+            files.append(file)
+        }
+        let local = ((try? context.fetch(FetchDescriptor<Note>())) ?? []).map { $0.record() }
+        let result = SyncMerge.merge(local: local, localDeleted: [:], remotes: files, base: [:])
+        applySync(result, markShared: false)
+        let n = files.reduce(0) { $0 + $1.notes.count }
+        show(Toast(message: result.upserts.isEmpty ? "You already have \(n == 1 ? "this note" : "these notes")"
+                   : "Imported \(result.upserts.count) note\(result.upserts.count == 1 ? "" : "s")"
+                     + (result.conflicts > 0 ? " (your different version is kept too)" : "")))
+    }
+
+    func addVoice(_ clip: VoiceClip, to note: Note) {
+        withAnimation(.easeInOut(duration: 0.2)) { note.voiceClips.append(clip) }
+        note.touch()
+        save()
+    }
+
+    func removeVoice(_ clip: VoiceClip, from note: Note) {
+        if voice.playingID == clip.id { voice.stopPlaying() }
+        withAnimation(.easeInOut(duration: 0.2)) { note.voiceClips.removeAll { $0.id == clip.id } }
+        note.touch()
+        save()
+    }
+
+    /// A finished drawing is added to the note as a picture.
+    func addDrawing(_ png: Data, to note: Note) {
+        addImages([png], to: note)
+        show(Toast(message: "Drawing added"))
     }
 }
 
@@ -363,6 +500,8 @@ private struct NoteSnapshot {
     let isLocked: Bool
     let remindAt: Date?
     let imagesData: Data
+    let voiceData: Data
+    let isShared: Bool
 
     init(_ note: Note) {
         title = note.title
@@ -379,6 +518,8 @@ private struct NoteSnapshot {
         isLocked = note.isLocked
         remindAt = note.remindAt
         imagesData = note.imagesData
+        voiceData = note.voiceData
+        isShared = note.isShared
     }
 
     func restore() -> Note {
@@ -391,6 +532,8 @@ private struct NoteSnapshot {
         note.isLocked = isLocked
         note.remindAt = remindAt
         note.imagesData = imagesData
+        note.voiceData = voiceData
+        note.isShared = isShared
         if let remindAt, remindAt > .now { Reminders.schedule(note) }
         return note
     }
